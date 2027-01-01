@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gotham Night Patrol — Stealth & Combat Prototype</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #090b10;
+      color: #e2e8f0;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    header {
+      text-align: center;
+      margin-bottom: 12px;
+    }
+    h1 {
+      font-size: 1.4rem;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: #facc15;
+    }
+    p.controls {
+      font-size: 0.85rem;
+      color: #94a3b8;
+      margin-top: 4px;
+    }
+    canvas {
+      border: 2px solid #1e293b;
+      border-radius: 6px;
+      background: linear-gradient(180deg, #0b1120 0%, #1e293b 75%, #0f172a 100%);
+      box-shadow: 0 12px 35px rgba(0, 0, 0, 0.7);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Gotham Night Patrol</h1>
+    <p class="controls">Move: <b>A / D</b> or <b>Arrows</b> &nbsp;|&nbsp; Jump: <b>W / Space</b> &nbsp;|&nbsp; Batarang: <b>F</b> &nbsp;|&nbsp; Grapple Dash: <b>Shift</b></p>
+  </header>
+
+  <canvas id="gameCanvas" width="840" height="440"></canvas>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const GRAVITY = 0.65;
+    const GROUND_Y = 380;
+
+    const keys = {};
+    window.addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+      if (e.code === 'KeyF') throwBatarang();
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') grappleDash();
+      if (e.code === 'KeyR' && gameOver) resetGame();
+    });
+    window.addEventListener('keyup', (e) => (keys[e.code] = false));
+
+    let player, batarangs, enemies, particles, score, wave, gameOver, grappleCooldown;
+
+    function resetGame() {
+      player = {
+        x: 100,
+        y: GROUND_Y - 48,
+        w: 28,
+        h: 48,
+        vx: 0,
+        vy: 0,
+        speed: 5,
+        jumpForce: -13,
+        grounded: false,
+        facing: 1,
+        hp: 100,
+        invuln: 0
+      };
+      batarangs = [];
+      enemies = [];
+      particles = [];
+      score = 0;
+      wave = 1;
+      gameOver = false;
+      grappleCooldown = 0;
+      spawnWave(wave);
+    }
+
+    function spawnWave(num) {
+      const count = 2 + num;
+      for (let i = 0; i < count; i++) {
+        const fromRight = Math.random() > 0.35;
+        enemies.push({
+          x: fromRight ? canvas.width + 40 + i * 90 : -40 - i * 90,
+          y: GROUND_Y - 44,
+          w: 26,
+          h: 44,
+          vx: 0,
+          speed: 1.8 + Math.min(num * 0.25, 2.2),
+          hp: 2,
+          stun: 0
+        });
+      }
+    }
+
+    function throwBatarang() {
+      if (gameOver || batarangs.length >= 3) return;
+      batarangs.push({
+        x: player.x + (player.facing === 1 ? player.w : -10),
+        y: player.y + 16,
+        vx: player.facing * 10,
+        returning: false,
+        life: 0,
+        angle: 0
+      });
+    }
+
+    function grappleDash() {
+      if (gameOver || grappleCooldown > 0) return;
+      player.vx = player.facing * 15;
+      player.vy = -5;
+      grappleCooldown = 55;
+      spawnParticles(player.x + player.w / 2, player.y + 24, '#facc15', 10);
+    }
+
+    function spawnParticles(x, y, color, count) {
+      for (let i = 0; i < count; i++) {
+        particles.push({
+          x,
+          y,
+          vx: (Math.random() - 0.5) * 6,
+          vy: (Math.random() - 0.5) * 6,
+          life: 22,
+          color
+        });
+      }
+    }
+
+    function update() {
+      if (gameOver) return;
+
+      if (grappleCooldown > 0) grappleCooldown--;
+      if (player.invuln > 0) player.invuln--;
+
+      // Horizontal movement
+      if (keys['KeyA'] || keys['ArrowLeft']) {
+        player.vx = -player.speed;
+        player.facing = -1;
+      } else if (keys['KeyD'] || keys['ArrowRight']) {
+        player.vx = player.speed;
+        player.facing = 1;
+      } else {
+        player.vx *= 0.78;
+      }
+
+      // Jump
+      if ((keys['KeyW'] || keys['ArrowUp'] || keys['Space']) && player.grounded) {
+        player.vy = player.jumpForce;
+        player.grounded = false;
+      }
+
+      player.vy += GRAVITY;
+      player.x += player.vx;
+      player.y += player.vy;
+
+      // Boundaries
+      if (player.x < 10) player.x = 10;
+      if (player.x + player.w > canvas.width - 10) player.x = canvas.width - 10 - player.w;
+      if (player.y + player.h >= GROUND_Y) {
+        player.y = GROUND_Y - player.h;
+        player.vy = 0;
+        player.grounded = true;
+      }
+
+      // Batarangs
+      for (let i = batarangs.length - 1; i >= 0; i--) {
+        const b = batarangs[i];
+        b.life++;
+        b.angle += 0.45;
+        if (b.life > 24) b.returning = true;
+        if (b.returning) {
+          const dx = player.x + player.w / 2 - b.x;
+          b.vx += Math.sign(dx) * 0.9;
+          b.vx = Math.max(-11, Math.min(11, b.vx));
+          if (Math.abs(dx) < 18) {
+            batarangs.splice(i, 1);
+            continue;
+          }
+        }
+        b.x += b.vx;
+      }
+
+      // Enemies
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+        if (e.stun > 0) {
+          e.stun--;
+        } else {
+          const dir = Math.sign(player.x - e.x);
+          e.x += dir * e.speed;
+        }
+
+        // Batarang hit check
+        for (let j = batarangs.length - 1; j >= 0; j--) {
+          const b = batarangs[j];
+          if (b.x > e.x - 8 && b.x < e.x + e.w + 8 && b.y > e.y && b.y < e.y + e.h) {
+            e.hp--;
+            e.stun = 18;
+            b.returning = true;
+            spawnParticles(e.x + e.w / 2, e.y + 20, '#38bdf8', 8);
+            if (e.hp <= 0) {
+              score += 100;
+              spawnParticles(e.x + e.w / 2, e.y + 20, '#facc15', 14);
+              enemies.splice(i, 1);
+              break;
+            }
+          }
+        }
+
+        // Player collision
+        if (
+          enemies[i] &&
+          player.invuln === 0 &&
+          player.x < e.x + e.w &&
+          player.x + player.w > e.x &&
+          player.y < e.y + e.h &&
+          player.y + player.h > e.y
+        ) {
+          player.hp -= 20;
+          player.invuln = 45;
+          player.vy = -6;
+          spawnParticles(player.x + player.w / 2, player.y + 20, '#ef4444', 12);
+          if (player.hp <= 0) {
+            player.hp = 0;
+            gameOver = true;
+          }
+        }
+      }
+
+      // Next wave
+      if (enemies.length === 0) {
+        wave++;
+        spawnWave(wave);
+      }
+
+      // Particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life--;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+    }
+
+    function drawBackground() {
+      // Gotham moon & skyline silhouettes
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(710, 85, 34, 0, Math.PI * 2);
+      ctx.fill();
+
+      const buildings = [
+        [30, 190, 90, 190],
+        [140, 140, 110, 240],
+        [280, 210, 85, 170],
+        [400, 120, 120, 260],
+        [560, 175, 95, 205],
+        [690, 150, 120, 230]
+      ];
+      ctx.fillStyle = '#0f172a';
+      buildings.forEach(([bx, by, bw, bh]) => ctx.fillRect(bx, by, bw, bh));
+
+      // Rooftop ground
+      ctx.fillStyle = '#020617';
+      ctx.fillRect(0, GROUND_Y, canvas.width, canvas.height - GROUND_Y);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, GROUND_Y, canvas.width, 4);
+    }
+
+    function drawPlayer() {
+      if (player.invuln > 0 && Math.floor(player.invuln / 4) % 2 === 0) return;
+
+      // Cape
+      ctx.fillStyle = '#020617';
+      ctx.beginPath();
+      ctx.moveTo(player.x + player.w / 2, player.y + 10);
+      ctx.lineTo(player.x - player.facing * 18, player.y + player.h);
+      ctx.lineTo(player.x + player.w / 2, player.y + player.h - 4);
+      ctx.fill();
+
+      // Suit body
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(player.x, player.y + 12, player.w, player.h - 12);
+
+      // Cowl + ears
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(player.x + 3, player.y, player.w - 6, 14);
+      ctx.fillRect(player.x + 4, player.y - 6, 4, 6);
+      ctx.fillRect(player.x + player.w - 8, player.y - 6, 4, 6);
+
+      // Chest emblem
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(player.x + 8, player.y + 18, 12, 5);
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      drawBackground();
+      drawPlayer();
+
+      // Enemies
+      enemies.forEach((e) => {
+        ctx.fillStyle = e.stun > 0 ? '#64748b' : '#991b1b';
+        ctx.fillRect(e.x, e.y, e.w, e.h);
+        ctx.fillStyle = '#fca5a5';
+        ctx.fillRect(e.x + 5, e.y + 6, e.w - 10, 8);
+      });
+
+      // Batarangs
+      batarangs.forEach((b) => {
+        ctx.save();
+        ctx.translate(b.x, b.y);
+        ctx.rotate(b.angle);
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(-9, -3, 18, 6);
+        ctx.restore();
+      });
+
+      // Particles
+      particles.forEach((p) => {
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x, p.y, 4, 4);
+      });
+
+      // HUD
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(20, 18, 160, 14);
+      ctx.fillStyle = player.hp > 35 ? '#22c55e' : '#ef4444';
+      ctx.fillRect(20, 18, (player.hp / 100) * 160, 14);
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 14px Segoe UI, sans-serif';
+      ctx.fillText(`HP: ${player.hp}%`, 24, 50);
+      ctx.fillText(`Score: ${score}`, 200, 30);
+      ctx.fillText(`Wave: ${wave}`, 310, 30);
+      ctx.fillStyle = grappleCooldown === 0 ? '#facc15' : '#64748b';
+      ctx.fillText(grappleCooldown === 0 ? 'Grapple: READY' : 'Grapple: Recharging...', 400, 30);
+
+      if (gameOver) {
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#facc15';
+        ctx.font = 'bold 34px Segoe UI, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('PATROL ENDED', canvas.width / 2, canvas.height / 2 - 15);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = '18px Segoe UI, sans-serif';
+        ctx.fillText(`Final Score: ${score}  •  Press R to Restart`, canvas.width / 2, canvas.height / 2 + 22);
+        ctx.textAlign = 'left';
+      }
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    resetGame();
+    loop();
+  </script>
+</body>
+</html>
